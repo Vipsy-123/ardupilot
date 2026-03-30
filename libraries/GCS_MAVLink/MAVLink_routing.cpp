@@ -30,11 +30,10 @@
 
 extern const AP_HAL::HAL& hal;
 
-#define ROUTING_DEBUG 0
+#define ROUTING_DEBUG 1
 
 // constructor
-MAVLink_routing::MAVLink_routing(void) : num_routes(0) {}
-
+MAVLink_routing::MAVLink_routing(void) : num_routes(0), num_mesh_routes(0) {}
 /*
   forward a MAVLink message to the right port. This also
   automatically learns the route for the sender if it is not
@@ -241,6 +240,31 @@ bool MAVLink_routing::forward(GCS_MAVLINK &in_link,
                 }
                 sent_to_chan[routes[i].channel] = true;
                 forwarded = true;
+            }
+        }
+    }
+
+    // not forwarded? not broadcast? not for me? then find next hop
+    if (!forwarded && !broadcast_system && !match_system) {
+        mavlink_channel_t next_hop = find_next_hop(
+            target_system,
+            in_link.get_chan()
+        );
+        if (next_hop != MAVLINK_COMM_0) {
+            GCS_MAVLINK *out_link = gcs().chan(next_hop);
+            if (out_link != nullptr && out_link->check_payload_size(msg.len)) {
+                
+                static uint8_t last_mesh_seq[256] = {};
+                if (last_mesh_seq[target_system] == msg.seq) {
+                    // same packet is looping back, kill it
+                    return process_locally;
+                }
+                last_mesh_seq[target_system] = msg.seq;
+
+                _mavlink_resend_uart(next_hop, &msg);
+                forwarded = true;
+                ::printf("MESH: forwarded SysID=%d via hop chan=%u\n",
+                         target_system, next_hop);
             }
         }
     }
@@ -463,6 +487,71 @@ void MAVLink_routing::get_targets(const mavlink_message_t &msg, int16_t &sysid, 
     if (msg_entry->flags & MAV_MSG_ENTRY_FLAG_HAVE_TARGET_COMPONENT) {
         compid = _MAV_RETURN_uint8_t(&msg,  msg_entry->target_component_ofs);
     }
+}
+
+/*
+  Called every time we receive a heartbeat from another node.
+  Adds new nodes to our mesh table or refreshes their timestamp
+  if we've seen them before.
+*/
+void MAVLink_routing::update_mesh_route(uint8_t sysid, mavlink_channel_t chan)
+{
+    for (uint8_t i=0; i<num_mesh_routes; i++) {
+        if (mesh_routes[i].target_sysid == sysid) {
+            mesh_routes[i].last_heartbeat_ms = AP_HAL::millis();
+            mesh_routes[i].healthy = true;
+            return;
+        }
+    }
+    // New entry fill in the mesh route table
+    if (num_mesh_routes < MAX_MESH_ROUTES) {
+        mesh_routes[num_mesh_routes].target_sysid      = sysid;
+        mesh_routes[num_mesh_routes].next_hop_sysid    = sysid;
+        mesh_routes[num_mesh_routes].channel           = chan;
+        mesh_routes[num_mesh_routes].hop_count         = 1;
+        mesh_routes[num_mesh_routes].last_heartbeat_ms = AP_HAL::millis();
+        mesh_routes[num_mesh_routes].healthy           = true;
+        num_mesh_routes++;
+        ::printf("MESH: new route SysID=%u chan=%u\n", sysid, chan);
+    }
+}
+
+/*
+  Called periodically by the scheduler (every 2 seconds).
+  Checks if any node has gone silent — if we haven't heard
+  from them in 5 seconds, we mark their route as dead.
+*/
+void MAVLink_routing::check_heartbeat_timeouts()
+{
+    uint32_t now = AP_HAL::millis();
+    for (uint8_t i=0; i<num_mesh_routes; i++) {
+        uint32_t age = now - mesh_routes[i].last_heartbeat_ms;
+        if (age > MESH_ROUTE_TIMEOUT_MS && mesh_routes[i].healthy) {
+            mesh_routes[i].healthy = false;
+            ::printf("MESH: route SysID=%u DEAD! age=%ums\n",
+                     mesh_routes[i].target_sysid, age);
+        }
+    }
+}
+
+/*
+  Called when forward() can't find a healthy direct route.
+  Looks through our mesh table for an alternate path to the
+  target — skipping the channel the packet came in on
+  to avoid routing loops.
+*/
+mavlink_channel_t MAVLink_routing::find_next_hop(uint8_t target_sysid, mavlink_channel_t incoming_chan)
+{
+    for (uint8_t i=0; i<num_mesh_routes; i++) {
+        if (mesh_routes[i].target_sysid == target_sysid &&
+            mesh_routes[i].healthy &&
+            mesh_routes[i].channel != incoming_chan) {
+            ::printf("MESH: fallback SysID=%u via chan=%u\n",
+                     target_sysid, mesh_routes[i].channel);
+            return mesh_routes[i].channel;
+        }
+    }
+    return MAVLINK_COMM_0;
 }
 
 #endif  // HAL_GCS_ENABLED

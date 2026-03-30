@@ -503,6 +503,12 @@ public:
 
     MAV_RESULT set_message_interval(uint32_t msg_id, int32_t interval_us);
 
+
+    // Mesh networking - expose routing for scheduler access
+    void check_mesh_timeouts() {
+        routing.check_heartbeat_timeouts();
+    } 
+    
 protected:
 
     bool mavlink_coordinate_frame_to_location_alt_frame(MAV_FRAME coordinate_frame,

@@ -8,6 +8,9 @@
 // 20 routes should be enough for now. This may need to increase as
 // we make more extensive use of MAVLink forwarding
 #define MAVLINK_MAX_ROUTES 20
+// Mesh Networking Addition
+#define MAX_MESH_ROUTES 20
+#define MESH_ROUTE_TIMEOUT_MS 5000
 
 /*
   object to handle MAVLink packet routing
@@ -51,6 +54,13 @@ public:
      */
     bool find_by_mavtype_and_compid(uint8_t mavtype, uint8_t compid, uint8_t &sysid, mavlink_channel_t &channel) const;
 
+    // Mesh networking functions
+    void update_mesh_route(uint8_t sysid, mavlink_channel_t chan);
+
+    void check_heartbeat_timeouts();
+
+    mavlink_channel_t find_next_hop(uint8_t target_sysid, mavlink_channel_t incoming_chan);
+
 private:
     // a simple linear routing table. We don't expect to have a lot of
     // routes, so a scalable structure isn't worthwhile yet.
@@ -62,6 +72,16 @@ private:
         uint8_t mavtype;
     } routes[MAVLINK_MAX_ROUTES];
     
+    struct MeshRoute {
+        uint8_t  target_sysid;
+        uint8_t  next_hop_sysid;
+        mavlink_channel_t channel;
+        uint8_t  hop_count;
+        uint32_t last_heartbeat_ms;
+        bool     healthy;
+    } mesh_routes[MAX_MESH_ROUTES];
+
+    uint8_t num_mesh_routes;
     // a channel mask to block routing as required
     uint8_t no_route_mask;
     

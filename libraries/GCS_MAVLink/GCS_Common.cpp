@@ -4331,7 +4331,11 @@ void GCS_MAVLINK::handle_osd_param_config(const mavlink_message_t &msg) const
 #endif
 
 void GCS_MAVLINK::handle_heartbeat(const mavlink_message_t &msg)
-{
+{   
+    // update this node as alive
+    ::printf("MESH: heartbeat from SysID=%u on chan=%u\n", msg.sysid, chan);
+    routing.update_mesh_route(msg.sysid, chan);
+
     // if the heartbeat is from our GCS then we don't failsafe for
     // now...
     if (gcs().sysid_is_gcs(msg.sysid)) {

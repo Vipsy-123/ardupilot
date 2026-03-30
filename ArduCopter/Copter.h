@@ -987,6 +987,9 @@ private:
     // takeoff_check.cpp
     void takeoff_check();
 
+    // mesh_networking.cpp
+    void mesh_update();
+
     // system.cpp
     void init_ardupilot() override;
     void startup_INS_ground();
